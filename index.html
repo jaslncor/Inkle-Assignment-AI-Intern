@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tourism AI – Multi-Agent Demo</title>
+  <style>
+    :root{
+      --bg:#0b0b0c; --panel:#111214; --muted:#9aa0a6; --text:#f2f3f5; --accent:#d4af37; --border:#22252a; --radius:14px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(120deg,#0a0a0b,#0e0f12 45%,#0a0b0d);color:var(--text);font:400 16px/1.5 system-ui,Segoe UI,Inter,Arial}
+    .container{max-width:1100px;margin:0 auto;padding:24px}
+    .panel{border:1px solid var(--border);border-radius:16px;background:linear-gradient(180deg,#111215,#0b0c0e);padding:20px}
+    .row{display:flex;align-items:center;gap:10px}
+    .btn{cursor:pointer;padding:12px 16px;border-radius:12px;border:1px solid var(--border);background:linear-gradient(180deg,#141519,#0c0d0f);color:var(--text)}
+    .btn.gold{background:linear-gradient(180deg,#f3e4a2,#d4af37 55%,#b08d2b);color:#1a1200;border:0}
+    .option{padding:12px;border-radius:12px;background:#0d0e11;border:1px solid var(--border);color:var(--text);width:100%}
+    .muted{color:var(--muted)}
+    h1{margin:6px 0 12px}
+    a{color:inherit}
+    .examples{font-size:14px}
+    header{position:sticky;top:0;backdrop-filter:saturate(160%) blur(10px);border-bottom:1px solid var(--border);z-index:50}
+    .nav{display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{width:32px;height:32px;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 30% 30%, #2a2a2c, #121316);border:1px solid #2a2a2f}
+    .hero{position:relative;overflow:hidden;border:1px solid var(--border);background:radial-gradient(1200px 400px at 50% -10%, rgba(212,175,55,.08), transparent 60%),linear-gradient(180deg,#0f1013,#0b0c0e);border-radius:var(--radius);}
+    .hero-inner{display:grid;grid-template-columns:1.1fr .9fr;gap:32px;align-items:center;padding:40px}
+    .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px}
+    .card{border:1px solid var(--border);background:linear-gradient(180deg,#121316,#0c0d0f);border-radius:16px;overflow:hidden}
+    .img{width:100%;aspect-ratio:4/3;object-fit:cover}
+    .badge{display:inline-block;font-size:12px;padding:4px 10px;border:1px solid var(--border);border-radius:999px;background:linear-gradient(180deg,#15161a,#0c0d0f);margin-right:8px}
+    .title{font-family: "Times New Roman", ui-serif; font-weight:600; font-size:42px}
+    .sub{max-width:60ch}
+    .results{margin-top:20px}
+    .attractions{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+    .place-name{padding:12px 14px}
+    .weather{display:flex;align-items:center;gap:14px;padding:14px}
+    .temp{font-size:36px;font-weight:700}
+    .rain{color:var(--muted)}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav container">
+      <div class="brand"><div class="logo">🧭</div><div style="font-weight:600;letter-spacing:.06em">Tourism AI</div></div>
+      <div class="muted">Explore weather and attractions worldwide</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-inner">
+        <div>
+          <div class="badge">Plan Your Trip</div>
+          <div class="title" style="margin:10px 0 6px">Discover destinations with AI</div>
+          <p class="muted sub">Ask about the weather and must‑see attractions for any place. Powered by open data.</p>
+          <div style="height:12px"></div>
+          <div class="row" style="align-items:stretch">
+            <input id="tourismInput" class="option" placeholder="Try: I'm going to go to Bangalore, let's plan my trip." />
+            <button id="tourismAsk" class="btn gold">Ask</button>
+          </div>
+          <div class="examples muted" style="margin-top:8px">Examples: Paris weather · Tokyo attractions · Goa trip plan</div>
+        </div>
+        <div class="panel"><img class="img" src="https://images.unsplash.com/photo-1467269204594-9661b134dd2b?q=80&w=1600&auto=format&fit=crop" alt="Travel"/></div>
+      </div>
+    </section>
+
+    <section id="tourismResult" class="results"></section>
+  </main>
+
+  <script>
+    const $ = (sel, el=document) => el.querySelector(sel);
+
+    function parseIntent(query){
+      const q = query.toLowerCase();
+      const wantsWeather = /weather|temperature|temp|hot|cold|rain|raining|forecast/.test(q);
+      const wantsPlaces = /place|visit|attraction|sight|tour|see|go|plan my trip/.test(q);
+      if(wantsWeather && wantsPlaces) return 'both';
+      if(wantsWeather) return 'weather';
+      if(wantsPlaces) return 'places';
+      return 'both';
+    }
+
+    async function geocodePlace(place){
+      const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=0&limit=1&q=${encodeURIComponent(place)}`;
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+      if(!res.ok) throw new Error('geocode_failed');
+      const data = await res.json();
+      if(!Array.isArray(data) || data.length===0) return null;
+      const it = data[0];
+      return { name: it.display_name?.split(',')[0] || place, lat: parseFloat(it.lat), lon: parseFloat(it.lon) };
+    }
+
+    async function weatherAgent(coords){
+      const { lat, lon } = coords;
+      const params = new URLSearchParams({
+        latitude: lat,
+        longitude: lon,
+        current: 'temperature_2m',
+        daily: 'precipitation_probability_max',
+        timezone: 'auto'
+      });
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params.toString()}`);
+      if(!res.ok) throw new Error('weather_failed');
+      const wx = await res.json();
+      const temp = Math.round(wx?.current?.temperature_2m ?? NaN);
+      const rain = (wx?.daily?.precipitation_probability_max?.[0]);
+      return { temp, rainChance: rain!=null ? Math.round(rain) : null };
+    }
+
+    async function placesAgent(coords){
+      const { lat, lon } = coords;
+      const overpass = `[
+        out:json][timeout:25];(
+          node(around:6000,${lat},${lon})["tourism"="attraction"];
+          way(around:6000,${lat},${lon})["tourism"="attraction"];
+          relation(around:6000,${lat},${lon})["tourism"="attraction"];
+        );out tags qt;`;
+      const res = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
+        body: overpass
+      });
+      if(!res.ok) throw new Error('places_failed');
+      const data = await res.json();
+      const names = [];
+      const seen = new Set();
+      for(const el of (data.elements||[])){
+        const n = el.tags?.name;
+        if(n && !seen.has(n)) { seen.add(n); names.push(n); }
+        if(names.length>=5) break;
+      }
+      return names;
+    }
+
+    async function runTourismAgent(query){
+      const out = $('#tourismResult');
+      if(!query){ out.innerHTML = `<div class="panel">Please enter a place or question.</div>`; return; }
+      out.innerHTML = `<div class="panel">Thinking…</div>`;
+      try{
+        const intent = parseIntent(query);
+        let placeMatch = query.match(/to\s+([^,?]+)|in\s+([^,?]+)/i);
+        let place = placeMatch ? (placeMatch[1]||placeMatch[2]) : query;
+        place = place.replace(/\?+$/,'').trim();
+        const coords = await geocodePlace(place);
+        if(!coords){ out.innerHTML = `<div class=\"panel\">It doesn’t know this place exist.</div>`; return; }
+
+        const [wx, pl] = await Promise.all([
+          (intent==='weather'||intent==='both')? weatherAgent(coords): null,
+          (intent==='places'||intent==='both')? placesAgent(coords): null
+        ]);
+
+        const cityName = coords.name || place;
+        let weatherHTML = '';
+        if(wx){
+          const t = Number.isFinite(wx.temp) ? `${wx.temp}°C` : 'N/A';
+          const r = wx.rainChance!=null ? `${wx.rainChance}%` : 'unknown';
+          weatherHTML = `
+            <div class="card" aria-label="Weather">
+              <div class="weather">
+                <div style="font-size:28px">⛅</div>
+                <div>
+                  <div class="temp">${t}</div>
+                  <div class="rain">Chance of rain: ${r}</div>
+                </div>
+              </div>
+            </div>`;
+        }
+
+        let placesHTML = '';
+        if(pl && pl.length){
+          placesHTML = `
+            <h3 style="margin:18px 0 10px">Places to visit</h3>
+            <div class="attractions">
+              ${pl.map(n=>`<div class=\"card\"><div class=\"place-name\">${n}</div></div>`).join('')}
+            </div>`;
+        } else if((intent==='places'||intent==='both') && (!pl || pl.length===0)){
+          placesHTML = `<div class=\"panel\">Couldn’t find attractions near ${cityName}.</div>`;
+        }
+
+        if(!weatherHTML && !placesHTML){
+          out.innerHTML = `<div class=\"panel\">No result.</div>`;
+          return;
+        }
+
+        out.innerHTML = `
+          <section class="panel">
+            <h2 style="margin:0 0 12px">${cityName}</h2>
+            ${weatherHTML}
+            ${placesHTML}
+          </section>`;
+      }catch(err){
+        out.innerHTML = `<div class=\"panel\">Something went wrong. Please try again.</div>`;
+      }
+    }
+
+    document.getElementById('tourismAsk').addEventListener('click', () => runTourismAgent(document.getElementById('tourismInput').value.trim()));
+    document.getElementById('tourismInput').addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); document.getElementById('tourismAsk').click(); }});
+  </script>
+</body>
+</html>
